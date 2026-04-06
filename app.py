@@ -1,28 +1,70 @@
 #!/usr/bin/env python3
-import os
+"""
+TheReview - AWS CDK Infrastructure
+===================================
+Multi-stack architecture following AWS best practices.
 
+Stack dependency order:
+  NetworkStack → DataStack → EcsStack
+               → SecretsStack
+               → StorageStack
+               → EventsStack → StepFunctionsStack
+               → MonitoringStack
+"""
+import os
 import aws_cdk as cdk
 
-from infra.infra_stack import InfraStack
-
+from infra.network_stack import NetworkStack
+from infra.secrets_stack import SecretsStack
+from infra.data_stack import DataStack
+from infra.ecs_stack import EcsStack
+from infra.storage_stack import StorageStack
+from infra.events_stack import EventsStack
+from infra.stepfunctions_stack import StepFunctionsStack
+from infra.monitoring_stack import MonitoringStack
 
 app = cdk.App()
-InfraStack(app, "InfraStack",
-    # If you don't specify 'env', this stack will be environment-agnostic.
-    # Account/Region-dependent features and context lookups will not work,
-    # but a single synthesized template can be deployed anywhere.
 
-    # Uncomment the next line to specialize this stack for the AWS Account
-    # and Region that are implied by the current CLI configuration.
+# Pin to our account and region - required for VPC lookups, ECS, etc.
+env = cdk.Environment(
+    account="886452735849",
+    region="eu-north-1",
+)
 
-    #env=cdk.Environment(account=os.getenv('CDK_DEFAULT_ACCOUNT'), region=os.getenv('CDK_DEFAULT_REGION')),
+# --- Foundation ---
+network = NetworkStack(app, "TheReview-Network", env=env)
 
-    # Uncomment the next line if you know exactly what Account and Region you
-    # want to deploy the stack to. */
+secrets = SecretsStack(app, "TheReview-Secrets", env=env)
 
-    #env=cdk.Environment(account='123456789012', region='us-east-1'),
+# --- Data Layer ---
+data = DataStack(
+    app, "TheReview-Data",
+    vpc=network.vpc,
+    env=env,
+)
 
-    # For more information, see https://docs.aws.amazon.com/cdk/latest/guide/environments.html
-    )
+# --- Application ---
+ecs = EcsStack(
+    app, "TheReview-ECS",
+    vpc=network.vpc,
+    db_endpoint=data.db_endpoint,
+    db_port=data.db_port,
+    redis_endpoint=data.redis_cluster.attr_redis_endpoint_address,
+    redis_port=data.redis_cluster.attr_redis_endpoint_port,
+    # MongoDB Atlas free tier - replace with your connection string
+    mongodb_url=os.environ.get("MONGODB_ATLAS_URL", "mongodb://localhost:27017/"),
+    env=env,
+)
+
+storage = StorageStack(app, "TheReview-Storage", env=env)
+
+# --- Events ---
+events = EventsStack(app, "TheReview-Events", env=env)
+
+# --- Workflows ---
+stepfunctions = StepFunctionsStack(app, "TheReview-StepFunctions", env=env)
+
+# --- Observability ---
+monitoring = MonitoringStack(app, "TheReview-Monitoring", env=env)
 
 app.synth()
